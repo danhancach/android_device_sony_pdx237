@@ -22,6 +22,8 @@ Mode transition / anti-pop (cùng `hardware/sony` SoundEnhancement + `vendor/son
 
 `0001` EffectDapController: không gửi `SET_BYPASS` / `SKIP_HARD_BYPASS` xuống `libswdap` (blob reject). Bypass qua `mBypassed` + HAL `dle_ds_state`.
 
+`0006-sony-audio-optimize-soundenhancement-stability.patch`: tối ưu ổn định khóa/callback HIDL `EffectDapDmsClient`, gom deadline `SonyRoutingInvalidate` (`CLOCK_MONOTONIC`), giảm IPC `AudioPolicyManager`, dọn `MediaCodec` DSEE client; đi cùng `hardware/sony` (`SoundEnhancement`) và `vendor/sony/audio` (`soundenhancement/README.md`).
+
 ## Speaker mono (portrait built-in speakers)
 
 - Framework request and display rotation: fork `danhancach/frameworks_base`,
