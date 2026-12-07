@@ -5,6 +5,9 @@
 #
 
 # Inherit product makefiles (most specific last)
+# CAS AIDL thay HIDL (matrix 2025+ yeu cau AIDL android.hardware.cas)
+TARGET_REQUIRES_HIDL_CAS_HAL := false
+
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit_only.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
 $(call inherit-product, $(LOCAL_PATH)/device.mk)
