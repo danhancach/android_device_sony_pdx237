@@ -1,0 +1,17 @@
+cc_binary {
+    name: "znrh",
+    srcs: ["znrh.cpp"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wno-unused-parameter",
+    ],
+    header_libs: [
+        "libhardware_headers",
+    ],
+    shared_libs: [
+        "libdl",
+        "liblog",
+    ],
+    cpp_std: "gnu++20",
+}
