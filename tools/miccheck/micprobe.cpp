@@ -56,6 +56,9 @@ int main(int argc, char** argv) {
     bool printRms = false;
     bool probeOnly = false;
     bool routeTrace = false;
+    bool timeline = false;
+    int prerollSec = 0;
+    audio_port_handle_t portId = AUDIO_PORT_HANDLE_NONE;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-t") == 0 && i + 1 < argc) {
@@ -79,6 +82,12 @@ int main(int argc, char** argv) {
         } else if (strcmp(argv[i], "--route") == 0) {
             routeTrace = true;
             printRms = true;
+        } else if (strcmp(argv[i], "--timeline") == 0) {
+            timeline = true;
+        } else if (strcmp(argv[i], "--preroll") == 0 && i + 1 < argc) {
+            prerollSec = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--preferred-port") == 0 && i + 1 < argc) {
+            portId = static_cast<audio_port_handle_t>(atoi(argv[++i]));
         }
     }
 
@@ -96,7 +105,6 @@ int main(int argc, char** argv) {
 
     const audio_channel_mask_t chMask =
             (channels == 1) ? AUDIO_CHANNEL_IN_MONO : AUDIO_CHANNEL_IN_STEREO;
-    const audio_port_handle_t portId = AUDIO_PORT_HANDLE_NONE;
 
     android::content::AttributionSourceState client;
     client.uid = static_cast<int32_t>(getuid());
@@ -130,12 +138,22 @@ int main(int argc, char** argv) {
         fprintf(stderr, "AudioRecord start that bai: %d\n", startRc);
         return 3;
     }
+    if (portId != AUDIO_PORT_HANDLE_NONE || routeTrace) {
+        printf("MICPROBE_INPUT_DEV req_port=%d actual_dev=%d\n",
+               portId, rec->getInputDevice());
+    }
 
     if (probeOnly) {
         rec->stop();
         printf("MICPROBE_PROBE_OK dev=%s port=%d rate=%u ch=%d\n",
                devName, portId, sampleRate, channels);
         return 0;
+    }
+
+    if (prerollSec > 0) {
+        printf("PREROLL %d giay, chuan bi thoi mic duoi -> mic tren -> mic sau\n", prerollSec);
+        fflush(stdout);
+        sleep(prerollSec);
     }
 
     const size_t blockFrames = sampleRate / 100;  // 10 ms
@@ -210,6 +228,25 @@ int main(int argc, char** argv) {
                 if (av > peak[c]) peak[c] = av;
                 sqSum[c] += static_cast<double>(s) * static_cast<double>(s);
             }
+        }
+        if (timeline) {
+            // In RMS tung kenh moi block 10ms de doi chieu thoi diem thoi gio
+            std::string line;
+            for (int c = 0; c < channels; ++c) {
+                double bsq = 0.0;
+                for (size_t f = 0; f < framesRead; ++f) {
+                    const double v = blockBuf[f * channels + c];
+                    bsq += v * v;
+                }
+                const double brms = framesRead ? sqrt(bsq / framesRead) : 0.0;
+                const double bdb = (brms > 0.0) ? 20.0 * log10(brms / 32768.0) : -120.0;
+                char b[16];
+                snprintf(b, sizeof(b), "%s%.1f", c ? "," : "", bdb);
+                line += b;
+            }
+            printf("T=%zu ms rms_db=%s\n",
+                   static_cast<size_t>(totalFrames * 1000 / sampleRate), line.c_str());
+            fflush(stdout);
         }
         totalFrames += framesRead;
     }

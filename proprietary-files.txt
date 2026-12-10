@@ -25,6 +25,10 @@ vendor/etc/zoom_noise_reduction/znr_default_44k.tbl
 vendor/etc/zoom_noise_reduction/znr_default_48k.tbl
 vendor/etc/zoom_noise_reduction/znr_parameter.xml
 vendor/etc/zoom_noise_reduction/znr_parameter_back.xml
+vendor/etc/windnoise_reduction.data
+vendor/etc/windnoise_reduction_back.data
+vendor/etc/windnoise_reduction_stat.data
+vendor/etc/windnoise_reduction_stat_back.data
 
 # Camera
 vendor/bin/hw/vendor.somc.hardware.camera.provider@1.0-service
