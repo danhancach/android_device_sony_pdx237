@@ -1,0 +1,18 @@
+cc_binary {
+    name: "micprobe",
+    srcs: ["micprobe.cpp"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wno-unused-parameter",
+    ],
+    shared_libs: [
+        "libaudioclient",
+        "libbinder",
+        "libcutils",
+        "liblog",
+        "libmedia",
+        "libutils",
+    ],
+    cpp_std: "gnu++20",
+}
