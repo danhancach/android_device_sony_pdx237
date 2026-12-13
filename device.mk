@@ -90,5 +90,9 @@ PRODUCT_PACKAGES := $(filter-out \
 # Sony stock A15 audio (Dolby via vendor/sony/audio)
 $(call inherit-product, vendor/sony/audio/config.mk)
 
+# SoundEnhancement build tu source (hardware/sony/XperiaModules/Audio/SoundEnhancement)
+PRODUCT_PACKAGES += \
+    SoundEnhancement
+
 # KT VoLTE (imported device + Korea SIM)
 $(call inherit-product, device/sony/pdx237/volte-kt.mk)
