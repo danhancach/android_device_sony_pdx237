@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: The LineageOS Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- XQ-DE72 la may 2 SIM vat ly, khong co khe eUICC tich hop -->
+    <integer-array name="non_removable_euicc_slots" />
+</resources>

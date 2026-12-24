@@ -42,7 +42,13 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += \
     EvolutionSettingsResTarget \
     SonyPDX237NfcNciRes \
+    SonyPDX237NoEuiccRes \
     SonyPDX237SystemUIRes
+
+# Tat eSIM cho cac SKU XQ-DE72/XQ-DE72_CN (khong co chip eUICC tich hop)
+PDX237_NO_EUICC_SKUS := c001435 c001526 c001707 c001884 c999996
+PRODUCT_COPY_FILES += $(foreach sku,$(PDX237_NO_EUICC_SKUS),\
+    $(LOCAL_PATH)/configs/android.hardware.telephony.euicc.unavailable.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/sku_$(sku)/android.hardware.telephony.euicc.unavailable.xml)
 
 DEVICE_PACKAGE_OVERLAYS += \
     $(LOCAL_PATH)/overlay-frameworks \

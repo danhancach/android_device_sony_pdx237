@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: The LineageOS Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<!-- Go feature eUICC tren cac SKU XQ-DE72 khong co chip eSIM tich hop -->
+<permissions>
+    <unavailable-feature name="android.hardware.telephony.euicc" />
+</permissions>
