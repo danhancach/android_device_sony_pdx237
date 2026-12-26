@@ -2,25 +2,25 @@
 # Dinh dang: <git-repo-relpath>|<patch-relpath-from-hub>
 # Dong bat dau # bi bo qua.
 
-# 1. system/media (FCC)
+# 1. system/media (FCC: 13ch cho 360RA, 24ch cho Sony 360 spatializer)
 system/media|system/media/0001-audio-fcc-limit-13-360ra.patch
+system/media|system/media/0002-audio-raise-FCC-limit-to-24-for-Sony-360-spatializer.patch
 
+# 2. Lop 0 fork SSOT (khong giu patch trung trong hub):
+# - frameworks/base: danhancach/frameworks_base (cnb)
+# - frameworks/av: danhancach/frameworks_av (cnb)
+# - hardware/qcom-caf/sm8550/{audio/primary-hal,audio/pal,audio/agm,audio/graphservices,display}: danhancach (e-6.6 / lineage-24.0-caf-sm8550)
+# - vendor/qcom/opensource/audio-hal/st-hal-ar: danhancach (lineage-24.0)
 
-# 3. frameworks/base: SSOT fork danhancach/frameworks_base (cnb) — lop 0.
-# AudioService hardening / SPEAKER_SAFE da nam tren fork; khong hub A/B.
-# Manifest: .repo/local_manifests/frameworks-base.xml
-
-# 4. hardware/qcom-caf primary-hal (sm8550): SSOT fork danhancach/android_hardware_qcom_audio-ar (evox)
-# Khong co file patch trong hub — chinh sua / merge tren fork.
-
-# 5. hardware/qcom-caf display (sm8550)
-hardware/qcom-caf/sm8550/display|hardware/qcom-caf/sm8550/display/init/remove-disable-client-composition-cache.patch
-hardware/qcom-caf/sm8550/display|hardware/qcom-caf/sm8550/display/services/config/src/include-mutex.patch
-
-# 6. system/vold (exFAT Sony utils)
+# 3. system/vold (exFAT Sony utils)
 system/vold|system/vold/fs/exfat-sony-utils.patch
 
-# 7. packages (Xperia battery / LineageParts charging)
-# A12+A13 collapsed → battery-monitor-settings-entry.patch (commit f4cbca753978)
+# 4. packages (Xperia battery / LineageParts charging)
 packages/apps/Settings|packages/apps/Settings/battery-monitor-settings-entry.patch
 packages/apps/LineageParts|packages/apps/LineageParts/disable-charging-control-catalog.patch
+
+# 5. system/core (Dolby 1VII device identity spoof)
+system/core|system/core/0001-dolby-spoof-device-identity-1vii.patch
+
+# 6. hardware/qcom-caf data-ipa-cfg-mgr (sm8550 AIDL tetheroffload)
+hardware/qcom-caf/sm8550/data-ipa-cfg-mgr|hardware/qcom-caf/sm8550/data-ipa-cfg-mgr/0001-hidl-move-tetheroffload-to-aidl.patch

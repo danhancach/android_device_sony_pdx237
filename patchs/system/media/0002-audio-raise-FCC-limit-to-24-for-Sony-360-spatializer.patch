@@ -1,0 +1,38 @@
+From 60670c78f206c6f14d0b376c22587a1fca0a0c59 Mon Sep 17 00:00:00 2001
+From: danhancach <111163507+danhancach@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 22:34:34 +0900
+Subject: [PATCH] audio: raise FCC limit to 24 for Sony 360 spatializer
+
+The Sony MainSpatializer advertises a 16-channel mixer input layout
+(0x72f63f), but FCC_LIMIT was FCC_13 for the 360RA MPEG-H decoder, so
+Spatializer::getAudioInConfig() clamped the mask to NONE, the spatializer
+output was opened as stereo and the effect rejected it with EINVAL
+(Status Engine: -22), leaving the spke/XTC chain uninitialized.
+
+FCC_LIMIT is also AudioMixerBase::MAX_NUM_CHANNELS, so raising it fixes
+the policy config and the mixer channel limit together.
+
+Verified on pdx237: AudioOut_65 mixer mask 0x72f63f, Status Engine 000,
+AudioProcessSequencer enables speaker/spke chain and libtsrspkenhance
+loads /vendor/etc/XTC_speaker_coef.hki without MAX_NUM_CHANNELS aborts.
+---
+ audio/include/system/audio.h | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/audio/include/system/audio.h b/audio/include/system/audio.h
+index bc97ba3d..763b80a3 100644
+--- a/audio/include/system/audio.h
++++ b/audio/include/system/audio.h
+@@ -247,7 +247,8 @@ enum {
+     // This can be adjusted onto a value such as FCC_12 or FCC_26
+     // if the device HAL can support it.  Do not reduce below FCC_8.
+     // 360RA MPEG-H decoder xuat PCM 13ch (CHANNEL_OUT_13POINT0).
+-    FCC_LIMIT = FCC_13,
++    // Spatializer Sony (MainSpatializer) can mixer input 16ch (0x72f63f).
++    FCC_LIMIT = FCC_24,
+ };
+ 
+ /* A channel mask per se only defines the presence or absence of a channel, not the order.
+-- 
+2.53.0
+

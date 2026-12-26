@@ -1,0 +1,46 @@
+From 1080a67607efa419e1a451ed51dfe69761147842 Mon Sep 17 00:00:00 2001
+From: danhancach <111163507+danhancach@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 20:54:34 +0900
+Subject: [PATCH] dolby: spoof device identity cho blob 1VII (1/2)
+
+Remap ro.product.vendor_dlkm.model -> Pdx256 va .name -> pdx256 trong
+libcutils/properties.cpp, chi kich hoat khi process co env DOLBY_ID_SPOOF
+de giu nguyen blob libswdapaidl.so 1VII khong can patch nhi phan.
+---
+ libcutils/properties.cpp | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/libcutils/properties.cpp b/libcutils/properties.cpp
+index d3a2b50ab..9b715978b 100644
+--- a/libcutils/properties.cpp
++++ b/libcutils/properties.cpp
+@@ -82,8 +82,26 @@ int property_set(const char* key, const char* value) {
+     return __system_property_set(key, value);
+ }
+ 
++// Dolby identity spoof: chi co tac dung trong process duoc dat env DOLBY_ID_SPOOF
++// (audiohalservice.qti). Blob Dolby 1VII tu kiem tra device identity va doi hoi
++// Pdx256/pdx256; remap tai day de giu blob goc khong phai sua byte nao.
++static const bool gDolbyIdSpoof = getenv("DOLBY_ID_SPOOF") != nullptr;
++
++// Tra ve gia tri thay the; key that cua blob Dolby 1VII da giai ma tu bang XOR
++static const char* dolbyIdSpoofValue(const char* key) {
++    if (!gDolbyIdSpoof || key == nullptr) return nullptr;
++    if (strcmp(key, "ro.product.vendor_dlkm.model") == 0) return "Pdx256";
++    if (strcmp(key, "ro.product.vendor_dlkm.name") == 0) return "pdx256";
++    return nullptr;
++}
++
+ int property_get(const char* key, char* value, const char* default_value) {
+     int len = __system_property_get(key, value);
++    const char* spoof = dolbyIdSpoofValue(key);
++    if (spoof != nullptr) {
++        snprintf(value, PROPERTY_VALUE_MAX, "%s", spoof);
++        return strlen(value);
++    }
+     if (len < 1 && default_value) {
+         snprintf(value, PROPERTY_VALUE_MAX, "%s", default_value);
+         return strlen(value);
+-- 
+2.53.0
+

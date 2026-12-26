@@ -1,4 +1,4 @@
-From 683b40e016d4750953bb07e3f0606937ec75af8b Mon Sep 17 00:00:00 2001
+From 68a59dc7ccb26eda8f7d82d9afe8bd6604883be1 Mon Sep 17 00:00:00 2001
 From: danhancach <111163507+danhancach@users.noreply.github.com>
 Date: Tue, 13 Oct 2026 15:09:02 +0900
 Subject: [PATCH] vold: exFAT Sony utils
@@ -8,10 +8,10 @@ Subject: [PATCH] vold: exFAT Sony utils
  1 file changed, 5 insertions(+), 3 deletions(-)
 
 diff --git a/fs/Exfat.cpp b/fs/Exfat.cpp
-index 6444178..290fa55 100644
+index b754df6..89d0523 100644
 --- a/fs/Exfat.cpp
 +++ b/fs/Exfat.cpp
-@@ -30,8 +30,9 @@ namespace android {
+@@ -36,8 +36,9 @@ namespace android {
  namespace vold {
  namespace exfat {
  
@@ -21,9 +21,9 @@ index 6444178..290fa55 100644
 +static const char* kMkfsPath = "/system/bin/mkfs.exfat.sony";
 +static const char* kFsckPath = "/system/bin/fsck.exfat.sony";
  
- bool IsSupported() {
-     return access(kMkfsPath, X_OK) == 0 && access(kFsckPath, X_OK) == 0 &&
-@@ -101,7 +102,8 @@ status_t Mount(const std::string& source, const std::string& target, int ownerUi
+ static constexpr off_t kVolumeFlagsOffset = 106;
+ static constexpr uint16_t kVolumeDirtyFlag = 0x0002;
+@@ -139,7 +140,8 @@ status_t Mount(const std::string& source, const std::string& target, int ownerUi
  status_t Format(const std::string& source) {
      std::vector<std::string> cmd;
      cmd.push_back(kMkfsPath);

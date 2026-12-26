@@ -73,6 +73,15 @@ apply_one() {
         return 0
     fi
 
+    # Kiem tra patch-id cho cac patch xep chong cung file da nam tren tip
+    local pid
+    pid="$(git patch-id --stable < "$patch" 2>/dev/null | awk '{print $1}')"
+    if [[ -n "$pid" ]] && git -C "$repo" log -n 20 -p 2>/dev/null | git patch-id --stable 2>/dev/null | awk '{print $1}' | grep -Fxq "$pid"; then
+        echo "already(patch-id): $patch_rel"
+        already=$((already + 1))
+        return 0
+    fi
+
     # Uu tien git am — tao commit, chiu duoc rebase sau nay
     if git -C "$repo" am --3way --committer-date-is-author-date "$patch" >/dev/null 2>&1; then
         echo "applied(am): $patch_rel"

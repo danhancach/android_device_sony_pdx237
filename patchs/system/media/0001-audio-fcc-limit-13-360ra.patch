@@ -1,4 +1,4 @@
-From 4adfd9076dc0fc799aedd35d42dc18bd5bbb0094 Mon Sep 17 00:00:00 2001
+From 42c21bf4acbeb95d3936dc98e484d6534997340f Mon Sep 17 00:00:00 2001
 From: danhancach <111163507+danhancach@users.noreply.github.com>
 Date: Tue, 13 Oct 2026 15:09:00 +0900
 Subject: [PATCH] audio: FCC limit 13 for 360RA
@@ -8,7 +8,7 @@ Subject: [PATCH] audio: FCC limit 13 for 360RA
  1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/audio/include/system/audio.h b/audio/include/system/audio.h
-index e9d6002d..0e63c098 100644
+index cae576b2..bc97ba3d 100644
 --- a/audio/include/system/audio.h
 +++ b/audio/include/system/audio.h
 @@ -238,6 +238,7 @@ enum {
