@@ -1,0 +1,122 @@
+#!/system/bin/sh
+# Cong cu dieu khien mo khoa API camera Sony pdx237 qua property cameraserver
+
+PREFIX="persist.somc.cam."
+
+KEYS="enable preset pkgs compat debug hybrid_zoom super_res still_hdr mfnr low_light hq_snap video_stab video_hdr video_iso_smooth eye_af color_tone cinema product_review af_drive af_speed skin_smooth wb_mode power_save usecase logical_mode bokeh"
+
+print_help() {
+    cat <<'EOF'
+Su dung: somc-cam-unlock <lenh> [tham so]
+
+Lenh:
+  status                    Hien thi trang thai va cac gia tri API dang kich hoat
+  preset <ten>              Chon preset: gcam_safe | sony_full | custom | off
+  set <khoa> <gia_tri>      Ghi de gia tri cho mot khoa (vd: set color_tone 3)
+  reset                     Xoa toan bo override ve mac dinh (gcam_safe)
+  list-apis                 Liet ke cac khoa API Sony va mien gia tri hop le
+  help                      Hien thi huong dan nay
+EOF
+}
+
+list_apis() {
+    cat <<'EOF'
+Khoa API               Mien gia tri hop le (xem dac ta Sony pdx237)
+---------------------  -------------------------------------------------------
+enable                 1 (bat) | 0 (tat toan bo bridge)
+preset                 gcam_safe | sony_full | custom | off
+pkgs                   "*" (mac dinh) hoac danh sach package cach nhau boi dau phay
+compat                 1 (bat ZSL fallback + chuan hoa tag) | 0 (tat)
+debug                  1 (log chi tiet) | 0 (tat)
+hybrid_zoom            0=OFF, 1=AUTO (In-Sensor Zoom 48MP 2x-6x, Cam 0/2)
+super_res              0=OFF, 1=ON, 2=AUTO (Super Resolution Zoom)
+still_hdr              0=OFF, 1=ON_MULTI, 2=AUTO, 3=ON_SINGLE
+mfnr                   0=OFF, 1=AUTO (Multi-Frame Noise Reduction)
+low_light              0=OFF, 1=AUTO (Chup thieu sang Sony)
+hq_snap                0=OFF, 1=AUTO (High Quality Snapshot)
+video_stab             0=OFF, 1=ON, 2=ON_INTELLIGENT_ACTIVE
+video_hdr              0=OFF, 1=ON (Video Multi-Frame HDR)
+video_iso_smooth       0=OFF, 1=ON (Lam muot ISO khi quay)
+eye_af                 0=OFF, 1=ALL (Nguoi+Vat), 2=HUMAN
+color_tone             0=OFF, Creative Look: 1, 3, 4, 6, 7, 8, 11
+cinema                 0=OFF, Cinema Profile: 1..9
+product_review         0=OFF, 1=ON (Lay net vat the gan)
+af_drive               0=AF_S, 1=AF_C, 2=AF_A
+af_speed               So nguyen trong dai availableAfSpeedRange
+skin_smooth            So nguyen trong dai availableStillSkinSmoothLevelRange
+wb_mode                0=OFF, 1=RATIO, 2=TEMPERATURE
+power_save             0=OFF, 1=LOW_POWER, 2=ULTRA_LOW_POWER
+usecase                0=NONE, 1=STILL, 2=VIDEO
+logical_mode           0=OFF, 2=BOKEH (Cam 0)
+bokeh                  0..100 (cuong do xoa phong %, khi logical_mode=2)
+EOF
+}
+
+cmd_status() {
+    echo "=== Sony pdx237 Camera2 API Unlock ==="
+    for k in $KEYS; do
+        val=$(getprop "${PREFIX}${k}")
+        if [ -n "$val" ]; then
+            printf "  %-20s = %s\n" "$k" "$val"
+        fi
+    done
+    if [ -z "$(getprop "${PREFIX}preset")" ]; then
+        echo "  (preset mac dinh: gcam_safe, enable=1, compat=1, pkgs=*)"
+    fi
+}
+
+cmd_reset() {
+    for k in $KEYS; do
+        setprop "${PREFIX}${k}" ""
+    done
+    setprop "${PREFIX}enable" "1"
+    setprop "${PREFIX}preset" "gcam_safe"
+    echo "Da dat lai cau hinh ve mac dinh (gcam_safe)."
+}
+
+case "${1:-status}" in
+    status)
+        cmd_status
+        ;;
+    preset)
+        case "$2" in
+            gcam_safe|sony_full|custom|off)
+                setprop "${PREFIX}preset" "$2"
+                echo "Da dat preset = $2"
+                ;;
+            *)
+                echo "Loi: preset khong hop le '$2' (dung: gcam_safe|sony_full|custom|off)" >&2
+                exit 1
+                ;;
+        esac
+        ;;
+    set)
+        if [ -z "$2" ]; then
+            echo "Loi: thieu ten khoa. Xem 'somc-cam-unlock list-apis'" >&2
+            exit 1
+        fi
+        case " $KEYS " in
+            *" $2 "*) ;;
+            *)
+                echo "Loi: khoa khong hop le '$2'. Xem 'somc-cam-unlock list-apis'" >&2
+                exit 1
+                ;;
+        esac
+        setprop "${PREFIX}$2" "$3"
+        echo "Da dat $2 = '$3'"
+        ;;
+    reset)
+        cmd_reset
+        ;;
+    list-apis)
+        list_apis
+        ;;
+    help|-h|--help)
+        print_help
+        ;;
+    *)
+        echo "Lenh khong hop le: $1" >&2
+        print_help >&2
+        exit 1
+        ;;
+esac

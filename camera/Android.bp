@@ -1,0 +1,33 @@
+// Copyright (C) 2026 Evolution X
+// SPDX-License-Identifier: Apache-2.0
+
+cc_library_static {
+    name: "libcameraservice_ext_pdx237",
+    visibility: ["//visibility:public"],
+    srcs: [
+        "SonyCameraUnlock.cpp",
+    ],
+    include_dirs: [
+        "frameworks/av/services/camera/libcameraservice",
+        "frameworks/av/camera/include",
+        "frameworks/av/camera/include/camera",
+    ],
+    shared_libs: [
+        "libbase",
+        "libcamera_client",
+        "libcamera_metadata",
+        "liblog",
+        "libutils",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}
+
+sh_binary {
+    name: "somc-cam-unlock",
+    src: "somc-cam-unlock",
+    system_ext_specific: true,
+}

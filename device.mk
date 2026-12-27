@@ -11,6 +11,7 @@ TARGET_SUPPORTS_360RA := true
 TARGET_SUPPORTS_SOUND_ENHANCEMENT_ADDON := false
 TARGET_SUPPORTS_SOUND_ENHANCEMENT_DTS := false
 TARGET_SHIPS_SOUND_ENHANCEMENT := false
+TARGET_SUPPORTS_CAMERA_API_UNLOCK := true
 
 # Evolution userdebug sets PRODUCT_NOT_DEBUGGABLE_IN_USERDEBUG → ro.debuggable=0,
 # adb root/remount không hoạt động. Bật để dev push system_ext (m XperiaDisplay).
@@ -61,7 +62,8 @@ PRODUCT_SOONG_NAMESPACES += \
 PRODUCT_PACKAGES += \
     RemovePackages \
     disable_audio_hardening.sh \
-    init.pdx237.rc
+    init.pdx237.rc \
+    somc-cam-unlock
 
 # Sony extras
 TARGET_SHIPS_SONY_FRAMEWORK := true
