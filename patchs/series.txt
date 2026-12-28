@@ -15,9 +15,10 @@ system/media|system/media/0002-audio-raise-FCC-limit-to-24-for-Sony-360-spatiali
 # 3. system/vold (exFAT Sony utils)
 system/vold|system/vold/fs/exfat-sony-utils.patch
 
-# 4. packages (Xperia battery / LineageParts charging)
+# 4. packages (Xperia battery / LineageParts charging / SD card redirect)
 packages/apps/Settings|packages/apps/Settings/battery-monitor-settings-entry.patch
 packages/apps/LineageParts|packages/apps/LineageParts/disable-charging-control-catalog.patch
+packages/providers/MediaProvider|packages/providers/MediaProvider/0001-storage-Add-SD-card-folder-redirect-and-Xperia-Setti.patch
 
 # 5. system/core (Dolby 1VII device identity spoof)
 system/core|system/core/0001-dolby-spoof-device-identity-1vii.patch

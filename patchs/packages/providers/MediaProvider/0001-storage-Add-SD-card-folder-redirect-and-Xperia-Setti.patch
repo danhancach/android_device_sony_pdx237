@@ -1,0 +1,994 @@
+From 071440a84bc49ec5010c333597ec8bfa7191c809 Mon Sep 17 00:00:00 2001
+From: danhancach <111163507+danhancach@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 01:05:07 +0900
+Subject: [PATCH] storage: Add SD card folder redirect and Xperia Settings UI
+ (1/3)
+
+Implement SdStorageRedirectManager in MediaProvider to redirect files
+written to configured folders (e.g. Download, Pictures, DCIM, or custom
+subfolders) onto a mounted microSD card:
+- Intercept MediaStore insertInternal() calls and rewrite target volume
+  to the active SD card while validating directory writability and
+  falling back cleanly to internal primary storage on surprise removal.
+- Add non-blocking background FUSE/POSIX auto-offload triggered from
+  getResultForScanFile() and onFileCreatedForFuse() (supporting apps
+  that write via POSIX paths such as Quick Share), preserving the
+  existing external.db row _id after atomic verified move.
+- Distinguish real microSD cards from USB OTG via Settings.Global
+  xperia_sd_redirect_known_sd_uuids and expose live counters in dump().
+---
+ .../providers/media/MediaProvider.java        | 162 +++-
+ .../media/SdStorageRedirectManager.java       | 720 ++++++++++++++++++
+ 2 files changed, 881 insertions(+), 1 deletion(-)
+ create mode 100644 src/com/android/providers/media/SdStorageRedirectManager.java
+
+diff --git a/src/com/android/providers/media/MediaProvider.java b/src/com/android/providers/media/MediaProvider.java
+index 4647f32d0..7450b3a5e 100644
+--- a/src/com/android/providers/media/MediaProvider.java
++++ b/src/com/android/providers/media/MediaProvider.java
+@@ -633,6 +633,9 @@ public class MediaProvider extends ContentProvider {
+         mVolumeCache.update();
+         // Update filters to reflect mounted volumes so users don't get
+         // confused by metadata from ejected volumes
++        if (mSdStorageRedirectManager != null) {
++            mSdStorageRedirectManager.refreshActiveSdVolume();
++        }
+         ForegroundThread.getExecutor().execute(() -> {
+             mExternalDatabase.setFilterVolumeNames(mVolumeCache.getExternalVolumeNames());
+         });
+@@ -703,6 +706,76 @@ public class MediaProvider extends ContentProvider {
+ 
+     private UserCache mUserCache;
+     private VolumeCache mVolumeCache;
++    private SdStorageRedirectManager mSdStorageRedirectManager;
++
++    private final SdStorageRedirectManager.OffloadHost mSdOffloadHost =
++            new SdStorageRedirectManager.OffloadHost() {
++                @Override
++                public boolean relocateFileRecordToSd(@NonNull String oldPath,
++                        @NonNull String newPath, @NonNull String sdVolumeName) {
++                    if (mExternalDatabase == null) {
++                        return false;
++                    }
++                    final long[] rowMeta = new long[] { -1L, FileColumns.MEDIA_TYPE_NONE, 0L };
++                    final boolean updated = mExternalDatabase.runWithTransaction((db) -> {
++                        try (Cursor c = db.query("files",
++                                new String[] {
++                                        FileColumns._ID,
++                                        FileColumns.MEDIA_TYPE,
++                                        FileColumns.IS_DOWNLOAD
++                                },
++                                FileColumns.DATA + "=?",
++                                new String[] { oldPath },
++                                null, null, null)) {
++                            if (c == null || !c.moveToFirst()) {
++                                return false;
++                            }
++                            rowMeta[0] = c.getLong(0);
++                            rowMeta[1] = c.getInt(1);
++                            rowMeta[2] = c.getInt(2);
++                        }
++                        final long parentId = getParent(db, newPath);
++                        final ContentValues vals = new ContentValues();
++                        vals.put(FileColumns.DATA, newPath);
++                        vals.put(FileColumns.PARENT, parentId);
++                        FileUtils.computeValuesFromData(vals, false);
++                        vals.put(FileColumns.VOLUME_NAME, sdVolumeName);
++                        db.delete("files", FileColumns.DATA + "=? AND " + FileColumns._ID + "!=?",
++                                new String[] { newPath, Long.toString(rowMeta[0]) });
++                        return db.update("files", vals, FileColumns._ID + "=?",
++                                new String[] { Long.toString(rowMeta[0]) }) == 1;
++                    });
++                    if (updated && rowMeta[0] > 0) {
++                        acceptWithExpansion(mExternalDatabase::notifyUpdate, sdVolumeName,
++                                rowMeta[0], (int) rowMeta[1], rowMeta[2] != 0);
++                    }
++                    return updated;
++                }
++
++                @Override
++                public void scanOffloadedFile(@NonNull File dstFile) {
++                    scanFileAsMediaProvider(dstFile);
++                }
++
++                @Override
++                public boolean isFilePendingOrTrashed(@NonNull String path) {
++                    if (mExternalDatabase == null) {
++                        return false;
++                    }
++                    return mExternalDatabase.runWithoutTransaction((db) -> {
++                        try (Cursor c = db.query("files",
++                                new String[] { FileColumns.IS_PENDING, FileColumns.IS_TRASHED },
++                                FileColumns.DATA + "=?",
++                                new String[] { path },
++                                null, null, null)) {
++                            if (c != null && c.moveToFirst()) {
++                                return c.getInt(0) != 0 || c.getInt(1) != 0;
++                            }
++                        }
++                        return false;
++                    });
++                }
++            };
+ 
+     private int mExternalStorageAuthorityAppId;
+     private int mDownloadsAuthorityAppId;
+@@ -1736,10 +1809,15 @@ public class MediaProvider extends ContentProvider {
+         context.registerReceiver(mUserIntentReceiver, userIntentFilter);
+ 
+         // Watch for invalidation of cached volumes
++        mSdStorageRedirectManager = new SdStorageRedirectManager(
++                context, mStorageManager, mVolumeCache, sBackgroundThreadHandler);
+         mStorageManager.registerStorageVolumeCallback(context.getMainExecutor(),
+                 new StorageVolumeCallback() {
+                     @Override
+                     public void onStateChanged(@NonNull StorageVolume volume) {
++                        if (mSdStorageRedirectManager != null) {
++                            mSdStorageRedirectManager.onStorageVolumeStateChanged(volume);
++                        }
+                         updateVolumes();
+                     }
+                 });
+@@ -1754,6 +1832,7 @@ public class MediaProvider extends ContentProvider {
+         }
+ 
+         updateVolumes();
++        mSdStorageRedirectManager.register();
+         attachVolume(MediaVolume.fromInternal(), /* validate */ false, /* volumeState */ null);
+         for (MediaVolume volume : mVolumeCache.getExternalVolumes()) {
+             attachVolume(volume, /* validate */ false, /* volumeState */ null);
+@@ -2565,6 +2644,10 @@ public class MediaProvider extends ContentProvider {
+             File file = new File(path);
+             int mediaType = MimeUtils.resolveMediaType(MimeUtils.resolveMimeType(file));
+             updateQuotaTypeForFileInternal(file, mediaType);
++            if (mSdStorageRedirectManager != null) {
++                mSdStorageRedirectManager.scheduleOffloadIfEligible(
++                        path, /* fromScanFile */ false, mSdOffloadHost);
++            }
+         });
+     }
+ 
+@@ -6202,6 +6285,12 @@ public class MediaProvider extends ContentProvider {
+     @Nullable
+     private Uri insertInternal(@NonNull Uri uri, @Nullable ContentValues initialValues,
+             @Nullable Bundle extras) throws FallbackException {
++        return insertInternal(uri, initialValues, extras, /* allowSdRedirect */ true);
++    }
++
++    @Nullable
++    private Uri insertInternal(@NonNull Uri uri, @Nullable ContentValues initialValues,
++            @Nullable Bundle extras, boolean allowSdRedirect) throws FallbackException {
+         final String originalVolumeName = getVolumeName(uri);
+         PulledMetrics.logVolumeAccessViaMediaProvider(getCallingUidOrSelf(), originalVolumeName);
+ 
+@@ -6214,6 +6303,67 @@ public class MediaProvider extends ContentProvider {
+ 
+         final String resolvedVolumeName = resolveVolumeName(uri);
+ 
++        // Chuyen huong luu tep sang the SD neu ung dung nam trong cau hinh va the san sang
++        if (allowSdRedirect
++                && mSdStorageRedirectManager != null
++                && !isCallingPackageSelf()
++                && !isFuseThread()
++                && !isCallingPackageShell()
++                && MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(resolvedVolumeName)
++                && (initialValues == null
++                        || TextUtils.isEmpty(initialValues.getAsString(MediaStore.MediaColumns.DATA)))) {
++            final String defaultFolder;
++            switch (match) {
++                case DOWNLOADS:
++                case FILES:
++                    defaultFolder = "download";
++                    break;
++                case IMAGES_MEDIA:
++                    defaultFolder = "pictures";
++                    break;
++                case VIDEO_MEDIA:
++                    defaultFolder = "movies";
++                    break;
++                case AUDIO_MEDIA:
++                    defaultFolder = "music";
++                    break;
++                default:
++                    defaultFolder = null;
++                    break;
++            }
++            final String targetSdVolume = mSdStorageRedirectManager.resolveTargetSdVolume(
++                    defaultFolder, initialValues);
++            if (targetSdVolume != null) {
++                final Uri redirectedUri = SdStorageRedirectManager.rewriteUriVolume(
++                        uri, targetSdVolume);
++                final ContentValues redirectedValues =
++                        SdStorageRedirectManager.cloneAndRewriteValues(
++                                initialValues, targetSdVolume);
++                if (redirectedUri != null) {
++                    try {
++                        final Uri result = insertInternal(
++                                redirectedUri, redirectedValues, extras, false);
++                        if (result != null) {
++                            mSdStorageRedirectManager.recordInsertRedirect();
++                        }
++                        return result;
++                    } catch (IllegalStateException | FallbackException e) {
++                        if (e instanceof VolumeNotFoundException
++                                || e instanceof VolumeArgumentException
++                                || !mSdStorageRedirectManager.isVolumeStillWritable(
++                                        targetSdVolume)) {
++                            Log.w(TAG, "The SD khong con kha dung, fallback ve bo nho trong: "
++                                    + targetSdVolume, e);
++                            mSdStorageRedirectManager.invalidateVolume(targetSdVolume);
++                            mSdStorageRedirectManager.recordFallback();
++                        } else {
++                            throw e;
++                        }
++                    }
++                }
++            }
++        }
++
+         // handle MEDIA_SCANNER before calling getDatabaseForUri()
+         if (match == MEDIA_SCANNER) {
+             mMediaScannerVolume = initialValues.getAsString(MediaStore.MEDIA_SCANNER_VOLUME);
+@@ -8221,8 +8371,8 @@ public class MediaProvider extends ContentProvider {
+ 
+         final String filePath = arg;
+         final Uri uri;
++        File file = null;
+         try {
+-            File file;
+             try {
+                 file = FileUtils.getCanonicalFile(filePath);
+             } catch (IOException e) {
+@@ -8235,6 +8385,11 @@ public class MediaProvider extends ContentProvider {
+             restoreLocalCallingIdentity(token);
+         }
+ 
++        if (mSdStorageRedirectManager != null && file != null && uri != null) {
++            mSdStorageRedirectManager.scheduleOffloadIfEligible(
++                    file.getAbsolutePath(), /* fromScanFile */ true, mSdOffloadHost);
++        }
++
+         // TODO(b/262244882): maybe enforceCallingPermissionInternal(uri, ...)
+ 
+         final Bundle res = new Bundle();
+@@ -13825,6 +13980,11 @@ public class MediaProvider extends ContentProvider {
+         mVolumeCache.dump(writer);
+         writer.println();
+ 
++        if (mSdStorageRedirectManager != null) {
++            mSdStorageRedirectManager.dump(writer);
++            writer.println();
++        }
++
+         mUserCache.dump(writer);
+         writer.println();
+ 
+diff --git a/src/com/android/providers/media/SdStorageRedirectManager.java b/src/com/android/providers/media/SdStorageRedirectManager.java
+new file mode 100644
+index 000000000..74ef0d3b5
+--- /dev/null
++++ b/src/com/android/providers/media/SdStorageRedirectManager.java
+@@ -0,0 +1,720 @@
++/*
++ * Copyright (C) 2026 XperiaLabs Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.providers.media;
++
++import static com.android.providers.media.util.Logging.TAG;
++
++import android.content.ContentResolver;
++import android.content.ContentValues;
++import android.content.Context;
++import android.database.ContentObserver;
++import android.net.Uri;
++import android.os.Environment;
++import android.os.Handler;
++import android.os.storage.StorageManager;
++import android.os.storage.StorageVolume;
++import android.provider.MediaStore;
++import android.provider.Settings;
++import android.text.TextUtils;
++import android.util.ArrayMap;
++import android.util.ArraySet;
++import android.util.Log;
++
++import androidx.annotation.GuardedBy;
++import androidx.annotation.NonNull;
++import androidx.annotation.Nullable;
++
++import com.android.providers.media.util.FileUtils;
++
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.PrintWriter;
++import java.util.List;
++import java.util.Locale;
++import java.util.Set;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.atomic.AtomicLong;
++
++/**
++ * Quan ly chuyen huong luu tep MediaStore va tep ghi qua FUSE/POSIX theo thu muc sang the nho SD,
++ * tu dong fallback ve bo nho trong khi thao the dot ngot hoac the chua san sang.
++ */
++final class SdStorageRedirectManager {
++    interface OffloadHost {
++        boolean relocateFileRecordToSd(@NonNull String oldPath, @NonNull String newPath,
++                @NonNull String sdVolumeName);
++
++        void scanOffloadedFile(@NonNull File dstFile);
++
++        boolean isFilePendingOrTrashed(@NonNull String path);
++    }
++
++    private static final String KEY_ENABLED = "xperia_sd_redirect_enabled";
++    private static final String KEY_FOLDERS = "xperia_sd_redirect_folders";
++    private static final String KEY_KNOWN_SD_UUIDS = "xperia_sd_redirect_known_sd_uuids";
++    private static final long MIN_FREE_MARGIN_BYTES = 16L * 1024L * 1024L;
++    private static final int COPY_BUFFER_BYTES = 256 * 1024;
++    private static final long CHECK_INTERVAL_BYTES = 4L * 1024L * 1024L;
++
++    private final Context mContext;
++    private final StorageManager mStorageManager;
++    private final VolumeCache mVolumeCache;
++    private final Handler mHandler;
++    private final Object mLock = new Object();
++    private final ExecutorService mOffloadExecutor = Executors.newSingleThreadExecutor();
++
++    private final AtomicLong mInsertRedirectCount = new AtomicLong(0);
++    private final AtomicLong mFuseOffloadCount = new AtomicLong(0);
++    private final AtomicLong mFallbackCount = new AtomicLong(0);
++
++    @GuardedBy("mLock")
++    private boolean mEnabled;
++
++    @GuardedBy("mLock")
++    private final Set<String> mFolders = new ArraySet<>();
++
++    @GuardedBy("mLock")
++    private final Set<String> mKnownSdUuids = new ArraySet<>();
++
++    @GuardedBy("mLock")
++    private @Nullable String mActiveSdVolumeName;
++
++    @GuardedBy("mLock")
++    private @Nullable File mActiveSdDirectory;
++
++    @GuardedBy("mLock")
++    private final ArrayMap<String, Runnable> mPendingOffloads = new ArrayMap<>();
++
++    @GuardedBy("mLock")
++    private final Set<String> mRunningOffloads = new ArraySet<>();
++
++    private @Nullable ContentObserver mSettingsObserver;
++
++    SdStorageRedirectManager(@Nullable Context context, @Nullable StorageManager storageManager,
++            @NonNull VolumeCache volumeCache, @NonNull Handler handler) {
++        mContext = context;
++        mStorageManager = storageManager;
++        mVolumeCache = volumeCache;
++        mHandler = handler;
++    }
++
++    void register() {
++        if (mContext == null) {
++            return;
++        }
++        reloadSettings();
++        refreshActiveSdVolume();
++
++        try {
++            final ContentResolver resolver = mContext.getContentResolver();
++            if (resolver == null) {
++                return;
++            }
++            mSettingsObserver = new ContentObserver(mHandler) {
++                @Override
++                public void onChange(boolean selfChange) {
++                    reloadSettings();
++                    refreshActiveSdVolume();
++                }
++            };
++            registerObserverForKey(resolver, KEY_ENABLED);
++            registerObserverForKey(resolver, KEY_FOLDERS);
++            registerObserverForKey(resolver, KEY_KNOWN_SD_UUIDS);
++        } catch (RuntimeException e) {
++            Log.w(TAG, "Khong the dang ky observer cho SdStorageRedirect", e);
++        }
++    }
++
++    private void registerObserverForKey(@NonNull ContentResolver resolver, @NonNull String key) {
++        final Uri uri = Settings.Global.getUriFor(key);
++        if (uri != null && mSettingsObserver != null) {
++            resolver.registerContentObserver(uri, false, mSettingsObserver);
++        }
++    }
++
++    void reloadSettings() {
++        if (mContext == null) {
++            return;
++        }
++        try {
++            final ContentResolver resolver = mContext.getContentResolver();
++            if (resolver == null) {
++                return;
++            }
++            final boolean enabled = Settings.Global.getInt(resolver, KEY_ENABLED, 0) == 1;
++            final String rawFolders = Settings.Global.getString(resolver, KEY_FOLDERS);
++            final String rawKnownUuids = Settings.Global.getString(resolver, KEY_KNOWN_SD_UUIDS);
++
++            synchronized (mLock) {
++                mEnabled = enabled;
++                parseFoldersLocked(rawFolders, mFolders);
++                parseCommaListLocked(rawKnownUuids, mKnownSdUuids, true);
++            }
++        } catch (RuntimeException e) {
++            Log.w(TAG, "Loi doc cau hinh SdStorageRedirect", e);
++        }
++    }
++
++    @GuardedBy("mLock")
++    private static void parseFoldersLocked(@Nullable String raw, @NonNull Set<String> out) {
++        out.clear();
++        if (TextUtils.isEmpty(raw)) {
++            return;
++        }
++        final String[] parts = raw.split(",");
++        for (String part : parts) {
++            final String normalized = normalizeRelativePath(part);
++            if (!TextUtils.isEmpty(normalized)) {
++                out.add(normalized);
++            }
++        }
++    }
++
++    @GuardedBy("mLock")
++    private static void parseCommaListLocked(@Nullable String raw, @NonNull Set<String> out,
++            boolean lowercase) {
++        out.clear();
++        if (TextUtils.isEmpty(raw)) {
++            return;
++        }
++        final String[] parts = raw.split(",");
++        for (String part : parts) {
++            if (part == null) {
++                continue;
++            }
++            String trimmed = part.trim();
++            if (trimmed.isEmpty()) {
++                continue;
++            }
++            if (lowercase) {
++                trimmed = trimmed.toLowerCase(Locale.ROOT);
++            }
++            out.add(trimmed);
++        }
++    }
++
++    @Nullable
++    static String normalizeRelativePath(@Nullable String raw) {
++        final String trimmed = trimSlashes(raw);
++        return trimmed == null ? null : trimmed.toLowerCase(Locale.ROOT);
++    }
++
++    @Nullable
++    private static String trimSlashes(@Nullable String raw) {
++        if (raw == null) {
++            return null;
++        }
++        String s = raw.replace('\\', '/').trim();
++        while (s.startsWith("/")) {
++            s = s.substring(1);
++        }
++        while (s.endsWith("/")) {
++            s = s.substring(0, s.length() - 1);
++        }
++        return s.isEmpty() ? null : s;
++    }
++
++    void onStorageVolumeStateChanged(@NonNull StorageVolume volume) {
++        final String rawVolName = volume.getMediaStoreVolumeName();
++        final String state = volume.getState();
++        if (rawVolName == null) {
++            return;
++        }
++        final String volName = rawVolName.toLowerCase(Locale.ROOT);
++        if (!Environment.MEDIA_MOUNTED.equals(state)) {
++            // Xoa cache ngay khi volume bat dau eject hoac bi rut nong
++            synchronized (mLock) {
++                if (volName.equals(mActiveSdVolumeName)) {
++                    mActiveSdVolumeName = null;
++                    mActiveSdDirectory = null;
++                }
++            }
++        }
++    }
++
++    void refreshActiveSdVolume() {
++        if (mStorageManager == null) {
++            return;
++        }
++        final Set<String> cachedVolumeNames = mVolumeCache.getExternalVolumeNames();
++        final List<StorageVolume> volumes;
++        try {
++            volumes = mStorageManager.getStorageVolumes();
++        } catch (RuntimeException e) {
++            Log.w(TAG, "Khong lay duoc danh sach StorageVolume", e);
++            return;
++        }
++
++        final Set<String> knownSdSnapshot;
++        synchronized (mLock) {
++            knownSdSnapshot = new ArraySet<>(mKnownSdUuids);
++        }
++
++        String candidateName = null;
++        File candidateDir = null;
++        int unknownRemovableCount = 0;
++        String fallbackCandidateName = null;
++        File fallbackCandidateDir = null;
++
++        for (StorageVolume vol : volumes) {
++            if (vol == null || vol.isPrimary() || !vol.isRemovable()) {
++                continue;
++            }
++            if (!Environment.MEDIA_MOUNTED.equals(vol.getState())) {
++                continue;
++            }
++            final String rawName = vol.getMediaStoreVolumeName();
++            if (TextUtils.isEmpty(rawName)) {
++                continue;
++            }
++            final String volName = rawName.toLowerCase(Locale.ROOT);
++            if (MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volName)
++                    || !cachedVolumeNames.contains(volName)) {
++                continue;
++            }
++            final File dir = vol.getDirectory();
++            if (!isDirectoryWritable(dir)) {
++                continue;
++            }
++
++            if (!knownSdSnapshot.isEmpty()) {
++                if (knownSdSnapshot.contains(volName)) {
++                    candidateName = volName;
++                    candidateDir = dir;
++                    break;
++                }
++            } else {
++                unknownRemovableCount++;
++                if (unknownRemovableCount == 1) {
++                    fallbackCandidateName = volName;
++                    fallbackCandidateDir = dir;
++                }
++            }
++        }
++
++        if (candidateName == null && knownSdSnapshot.isEmpty() && unknownRemovableCount == 1) {
++            candidateName = fallbackCandidateName;
++            candidateDir = fallbackCandidateDir;
++        }
++
++        synchronized (mLock) {
++            mActiveSdVolumeName = candidateName;
++            mActiveSdDirectory = candidateDir;
++        }
++    }
++
++    void invalidateVolume(@Nullable String volumeName) {
++        if (TextUtils.isEmpty(volumeName)) {
++            return;
++        }
++        final String normalized = volumeName.toLowerCase(Locale.ROOT);
++        synchronized (mLock) {
++            if (normalized.equals(mActiveSdVolumeName)) {
++                mActiveSdVolumeName = null;
++                mActiveSdDirectory = null;
++            }
++        }
++    }
++
++    boolean isVolumeStillWritable(@Nullable String volumeName) {
++        if (TextUtils.isEmpty(volumeName) || mStorageManager == null) {
++            return false;
++        }
++        final String normalized = volumeName.toLowerCase(Locale.ROOT);
++        if (!mVolumeCache.getExternalVolumeNames().contains(normalized)) {
++            return false;
++        }
++        final File dir;
++        synchronized (mLock) {
++            if (!normalized.equals(mActiveSdVolumeName)) {
++                return false;
++            }
++            dir = mActiveSdDirectory;
++        }
++        return isDirectoryWritable(dir);
++    }
++
++    void recordInsertRedirect() {
++        mInsertRedirectCount.incrementAndGet();
++    }
++
++    void recordFallback() {
++        mFallbackCount.incrementAndGet();
++    }
++
++    @Nullable
++    String resolveTargetSdVolume(@Nullable String defaultFolder, @Nullable ContentValues values) {
++        if (TextUtils.isEmpty(defaultFolder)) {
++            return null;
++        }
++        final String rawRelative = values != null
++                ? values.getAsString(MediaStore.MediaColumns.RELATIVE_PATH)
++                : null;
++        String effectivePath = normalizeRelativePath(rawRelative);
++        if (TextUtils.isEmpty(effectivePath)) {
++            effectivePath = normalizeRelativePath(defaultFolder);
++        }
++        if (TextUtils.isEmpty(effectivePath)) {
++            return null;
++        }
++
++        final String activeVol;
++        final File activeDir;
++        synchronized (mLock) {
++            if (!mEnabled || mActiveSdVolumeName == null || mActiveSdDirectory == null) {
++                return null;
++            }
++            if (!matchesFolderLocked(effectivePath)) {
++                return null;
++            }
++            activeVol = mActiveSdVolumeName;
++            activeDir = mActiveSdDirectory;
++        }
++
++        // Kiem tra thu muc vat ly ngoai lock de phat hien nhanh truong hop vua rut the
++        if (!isDirectoryWritable(activeDir)) {
++            invalidateVolume(activeVol);
++            return null;
++        }
++        return activeVol;
++    }
++
++    void scheduleOffloadIfEligible(@Nullable String filePath, boolean fromScanFile,
++            @NonNull OffloadHost host) {
++        if (TextUtils.isEmpty(filePath)) {
++            return;
++        }
++        final String volumeName = FileUtils.extractVolumeName(filePath);
++        if (!MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(volumeName)) {
++            return;
++        }
++        final String rawRel = FileUtils.extractRelativePath(filePath);
++        final String normalizedRel = normalizeRelativePath(rawRel);
++        if (TextUtils.isEmpty(normalizedRel)) {
++            return;
++        }
++        final String fileName = new File(filePath).getName();
++        if (fileName.isEmpty() || fileName.startsWith(".")) {
++            return;
++        }
++
++        synchronized (mLock) {
++            if (!mEnabled || mActiveSdVolumeName == null || mActiveSdDirectory == null) {
++                return;
++            }
++            if (!matchesFolderLocked(normalizedRel)) {
++                return;
++            }
++            if (mRunningOffloads.contains(filePath)) {
++                return;
++            }
++            final Runnable existing = mPendingOffloads.get(filePath);
++            if (existing != null) {
++                if (!fromScanFile) {
++                    return;
++                }
++                // Uu tien job tu scanFile vi ung dung da ghi xong tep
++                mPendingOffloads.remove(filePath);
++                mHandler.removeCallbacks(existing);
++            }
++            scheduleStabilityStepLocked(
++                    filePath,
++                    rawRel,
++                    fromScanFile,
++                    host,
++                    0,
++                    -1L,
++                    -1L,
++                    fromScanFile ? 400L : 2000L);
++        }
++    }
++
++    @GuardedBy("mLock")
++    private void scheduleStabilityStepLocked(@NonNull String filePath,
++            @NonNull String rawRelativePath, boolean fromScanFile, @NonNull OffloadHost host,
++            int attempt, long prevLen, long prevMtime, long delayMs) {
++        final Runnable task = new Runnable() {
++            @Override
++            public void run() {
++                synchronized (mLock) {
++                    if (mPendingOffloads.get(filePath) != this) {
++                        return;
++                    }
++                }
++
++                final File srcFile = new File(filePath);
++                if (!srcFile.exists() || !srcFile.isFile()) {
++                    synchronized (mLock) {
++                        if (mPendingOffloads.get(filePath) == this) {
++                            mPendingOffloads.remove(filePath);
++                        }
++                    }
++                    return;
++                }
++
++                final int maxAttempts = fromScanFile ? 3 : 5;
++                final long retryDelayMs = fromScanFile ? 400L : 1000L;
++                final long confirmDelayMs = fromScanFile ? 300L : 1000L;
++
++                final boolean pending = host.isFilePendingOrTrashed(filePath);
++                final long curLen = srcFile.length();
++                final long curMtime = srcFile.lastModified();
++
++                if (!pending && curLen > 0 && curLen == prevLen && curMtime == prevMtime) {
++                    synchronized (mLock) {
++                        if (mPendingOffloads.get(filePath) != this) {
++                            return;
++                        }
++                        mPendingOffloads.remove(filePath);
++                        if (!mRunningOffloads.add(filePath)) {
++                            return;
++                        }
++                    }
++                    mOffloadExecutor.execute(() -> {
++                        try {
++                            performOffload(filePath, rawRelativePath, host);
++                        } finally {
++                            synchronized (mLock) {
++                                mRunningOffloads.remove(filePath);
++                            }
++                        }
++                    });
++                    return;
++                }
++
++                synchronized (mLock) {
++                    if (mPendingOffloads.get(filePath) != this) {
++                        return;
++                    }
++                    if (attempt + 1 >= maxAttempts) {
++                        mPendingOffloads.remove(filePath);
++                        return;
++                    }
++                    if (pending || curLen <= 0) {
++                        scheduleStabilityStepLocked(
++                                filePath, rawRelativePath, fromScanFile, host,
++                                attempt + 1, -1L, -1L, retryDelayMs);
++                    } else {
++                        scheduleStabilityStepLocked(
++                                filePath, rawRelativePath, fromScanFile, host,
++                                attempt + 1, curLen, curMtime, confirmDelayMs);
++                    }
++                }
++            }
++        };
++        mPendingOffloads.put(filePath, task);
++        mHandler.postDelayed(task, delayMs);
++    }
++
++    private void performOffload(@NonNull String srcPath, @NonNull String rawRelativePath,
++            @NonNull OffloadHost host) {
++        final File srcFile = new File(srcPath);
++        if (!srcFile.exists() || !srcFile.isFile() || host.isFilePendingOrTrashed(srcPath)) {
++            return;
++        }
++        final long srcLength = srcFile.length();
++        final long srcMtime = srcFile.lastModified();
++        if (srcLength <= 0) {
++            return;
++        }
++
++        final String normalizedRel = normalizeRelativePath(rawRelativePath);
++        if (TextUtils.isEmpty(normalizedRel)) {
++            return;
++        }
++
++        final String sdVol;
++        final File sdDir;
++        synchronized (mLock) {
++            if (!mEnabled || mActiveSdVolumeName == null || mActiveSdDirectory == null) {
++                return;
++            }
++            if (!matchesFolderLocked(normalizedRel)) {
++                return;
++            }
++            sdVol = mActiveSdVolumeName;
++            sdDir = mActiveSdDirectory;
++        }
++
++        if (!isDirectoryWritable(sdDir)) {
++            invalidateVolume(sdVol);
++            recordFallback();
++            return;
++        }
++        if (sdDir.getUsableSpace() < srcLength + MIN_FREE_MARGIN_BYTES) {
++            Log.w(TAG, "The SD khong du dung luong trong de chuyen tep: " + srcPath);
++            recordFallback();
++            return;
++        }
++
++        final String cleanDisplayRel = trimSlashes(rawRelativePath);
++        if (cleanDisplayRel == null) {
++            return;
++        }
++        final File dstDir = new File(sdDir, cleanDisplayRel);
++        File tmpFile = null;
++        try {
++            if (!dstDir.exists() && !dstDir.mkdirs()) {
++                throw new IOException("Khong tao duoc thu muc dich tren SD: " + dstDir);
++            }
++
++            tmpFile = new File(dstDir,
++                    "." + srcFile.getName() + "." + System.nanoTime() + ".sdmove.tmp");
++            copyFileVerified(srcFile, tmpFile, sdVol);
++            tmpFile.setLastModified(srcMtime);
++
++            if (tmpFile.length() != srcLength) {
++                throw new IOException("Kich thuoc tep sau khi sao chep khong khop");
++            }
++
++            final File dstFile = resolveUniqueDestFile(dstDir, srcFile.getName());
++            if (!tmpFile.renameTo(dstFile)) {
++                throw new IOException("Khong doi ten duoc tep tam sang dich: " + dstFile);
++            }
++            tmpFile = null;
++
++            if (!dstFile.exists() || dstFile.length() != srcLength) {
++                dstFile.delete();
++                throw new IOException("Tep dich tren SD khong hop le sau rename: " + dstFile);
++            }
++
++            final boolean relocated = host.relocateFileRecordToSd(
++                    srcPath, dstFile.getAbsolutePath(), sdVol);
++            if (!relocated) {
++                host.scanOffloadedFile(dstFile);
++            }
++            if (dstFile.exists() && dstFile.length() == srcLength) {
++                srcFile.delete();
++            }
++            mFuseOffloadCount.incrementAndGet();
++            Log.i(TAG, "Da chuyen tep FUSE sang the SD: " + dstFile.getAbsolutePath());
++        } catch (IOException | RuntimeException e) {
++            if (tmpFile != null && tmpFile.exists()) {
++                tmpFile.delete();
++            }
++            if (!isVolumeStillWritable(sdVol)) {
++                invalidateVolume(sdVol);
++            }
++            recordFallback();
++            Log.w(TAG, "Chuyen tep sang the SD that bai, giu nguyen o bo nho trong: " + srcPath, e);
++        }
++    }
++
++    private void copyFileVerified(@NonNull File srcFile, @NonNull File tmpFile,
++            @NonNull String sdVol) throws IOException {
++        final byte[] buffer = new byte[COPY_BUFFER_BYTES];
++        long sinceCheckBytes = 0L;
++        try (FileInputStream in = new FileInputStream(srcFile);
++             FileOutputStream out = new FileOutputStream(tmpFile)) {
++            int read;
++            while ((read = in.read(buffer)) != -1) {
++                out.write(buffer, 0, read);
++                sinceCheckBytes += read;
++                if (sinceCheckBytes >= CHECK_INTERVAL_BYTES) {
++                    sinceCheckBytes = 0L;
++                    if (!isVolumeStillWritable(sdVol)) {
++                        throw new IOException("The SD bi thao trong luc dang sao chep");
++                    }
++                }
++            }
++            out.flush();
++            out.getFD().sync();
++        }
++    }
++
++    @NonNull
++    private static File resolveUniqueDestFile(@NonNull File dstDir, @NonNull String fileName) {
++        File candidate = new File(dstDir, fileName);
++        if (!candidate.exists()) {
++            return candidate;
++        }
++        final int dotIndex = fileName.lastIndexOf('.');
++        final String baseName = dotIndex > 0 ? fileName.substring(0, dotIndex) : fileName;
++        final String ext = dotIndex > 0 ? fileName.substring(dotIndex) : "";
++        for (int i = 2; i <= 1000; i++) {
++            candidate = new File(dstDir, baseName + "~" + i + ext);
++            if (!candidate.exists()) {
++                return candidate;
++            }
++        }
++        return new File(dstDir, baseName + "~" + System.currentTimeMillis() + ext);
++    }
++
++    @GuardedBy("mLock")
++    private boolean matchesFolderLocked(@NonNull String effectivePath) {
++        for (String folder : mFolders) {
++            if (effectivePath.equals(folder) || effectivePath.startsWith(folder + "/")) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private static boolean isDirectoryWritable(@Nullable File dir) {
++        return dir != null && dir.exists() && dir.isDirectory() && dir.canWrite();
++    }
++
++    void dump(@NonNull PrintWriter writer) {
++        writer.println("SdStorageRedirect state:");
++        synchronized (mLock) {
++            writer.println("  enabled=" + mEnabled);
++            writer.println("  folders=" + mFolders);
++            writer.println("  knownSdUuids=" + mKnownSdUuids);
++            writer.println("  activeSdVolume=" + mActiveSdVolumeName);
++            writer.println("  activeSdDir=" + mActiveSdDirectory);
++            writer.println("  pendingOffloads=" + mPendingOffloads.size()
++                    + " runningOffloads=" + mRunningOffloads.size());
++        }
++        writer.println("  insertRedirects=" + mInsertRedirectCount.get()
++                + " fuseOffloads=" + mFuseOffloadCount.get()
++                + " fallbacks=" + mFallbackCount.get());
++    }
++
++    @Nullable
++    static Uri rewriteUriVolume(@NonNull Uri uri, @NonNull String targetVolumeName) {
++        final List<String> segments = uri.getPathSegments();
++        if (segments == null || segments.isEmpty()) {
++            return null;
++        }
++        final Uri.Builder builder = uri.buildUpon().path("");
++        builder.appendPath(targetVolumeName);
++        for (int i = 1; i < segments.size(); i++) {
++            builder.appendPath(segments.get(i));
++        }
++        return builder.build();
++    }
++
++    @Nullable
++    static ContentValues cloneAndRewriteValues(@Nullable ContentValues initialValues,
++            @NonNull String targetVolumeName) {
++        if (initialValues == null) {
++            return null;
++        }
++        final ContentValues copy = new ContentValues(initialValues);
++        if (copy.containsKey(MediaStore.MediaColumns.VOLUME_NAME)) {
++            final String vol = copy.getAsString(MediaStore.MediaColumns.VOLUME_NAME);
++            if (MediaStore.VOLUME_EXTERNAL.equals(vol)
++                    || MediaStore.VOLUME_EXTERNAL_PRIMARY.equals(vol)) {
++                copy.put(MediaStore.MediaColumns.VOLUME_NAME, targetVolumeName);
++            }
++        }
++        return copy;
++    }
++}
+-- 
+2.53.0
+
