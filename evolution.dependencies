@@ -42,15 +42,9 @@
     "branch": "evox"
   },
   {
-    "repository": "danhancach/vendor_sony_extra",
-    "target_path": "vendor/sony/extra",
+    "repository": "danhancach/vendor_sony_extras",
+    "target_path": "vendor/sony/extras",
     "remote": "github-non-los",
-    "branch": "evox"
-  },
-  {
-    "repository": "danhancach/vendor_sony_audio",
-    "target_path": "vendor/sony/audio",
-    "remote": "github-non-los",
-    "branch": "pdx237"
+    "branch": "e-6.6"
   }
 ]

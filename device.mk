@@ -5,8 +5,6 @@
 #
 
 # Feature flags (set before inheriting common — common.mk may override defaults)
-# SomcCameraApp-Chikugo does not work on pdx237; keep Pro camera extras.
-TARGET_SHIPS_SONY_CAMERA_APP := false
 TARGET_SUPPORTS_360RA := true
 TARGET_SUPPORTS_SOUND_ENHANCEMENT_ADDON := false
 TARGET_SUPPORTS_SOUND_ENHANCEMENT_DTS := false
@@ -68,36 +66,17 @@ PRODUCT_PACKAGES += \
 
 # Sony extras
 TARGET_SHIPS_SONY_FRAMEWORK := true
+TARGET_SHIPS_SONY_APPS := true
 TARGET_SHIPS_SONY_CAMERA := true
+TARGET_SHIPS_SONY_SWIQI := true
+TARGET_SHIPS_XPERIA_LWP := true
 TARGET_SUPPORTS_GAME_CONTROLLERS := true
-TARGET_SUPPORTS_XPERIA_STREAM := true
-TARGET_SHIPS_XPERIA_LWP_SELECTED := true
-TARGET_XPERIA_LWP_VERSION := LWP-5V
+TARGET_SHIPS_SONY_AUDIO := true
 
-$(call inherit-product, vendor/sony/extra/Common/apps/apps.mk)
-$(call inherit-product, vendor/sony/extra/Yodo/extra.mk)
+$(call inherit-product, vendor/sony/extras/extras.mk)
 
 # Vendor blobs
 $(call inherit-product, vendor/sony/pdx237/pdx237-vendor.mk)
-
-# Strip Sony Yodo Dolby stack (use vendor/sony/audio stock A15 port instead)
-PRODUCT_PACKAGES := $(filter-out \
-    DolbySound \
-    ThreeSixtyRASettings \
-    SoundEnhancementPDX237 \
-    XperiaAudioAddon \
-    XperiaAudioDTS \
-    XperiaAudioPlus \
-    XperiaAudioPlusOverlay \
-    XperiaTSRA \
-    vendor.dolby.hardware.dms@2.0-service \
-    vendor.dolby.hardware.dms@2.0-impl \
-    vendor.dolby.hardware.dms@2.0_prebuilt \
-    vendor.dolby.hardware.dms.xml \
-    vendor.dolby.media.c2@1.0-service.xml,$(PRODUCT_PACKAGES))
-
-# Sony stock A15 audio (Dolby via vendor/sony/audio)
-$(call inherit-product, vendor/sony/audio/config.mk)
 
 # SoundEnhancement build tu source (hardware/sony/XperiaModules/Audio/SoundEnhancement)
 PRODUCT_PACKAGES += \
