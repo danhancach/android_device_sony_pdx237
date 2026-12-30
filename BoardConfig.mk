@@ -21,10 +21,11 @@ TARGET_SCREEN_DENSITY := 450
 
 # Kernel
 TARGET_KERNEL_CONFIG += vendor/sony/pdx237.config
-DO_NOT_REBUILD_KERNEL := true
+# Tam tat de build kernel 6.12 trong STEP-03
+# DO_NOT_REBUILD_KERNEL := true
 # Ép không kbuild lại nếu đã có Image. Xóa Image để build kernel mới:
 #   rm -f out/target/product/pdx237/obj/KERNEL_OBJ/arch/arm64/boot/Image
-FORCE_SKIP_KERNEL_BUILD := true
+# FORCE_SKIP_KERNEL_BUILD := true
 
 # Properties
 TARGET_ODM_PROP += $(DEVICE_PATH)/odm.prop
