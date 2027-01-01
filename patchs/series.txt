@@ -20,8 +20,9 @@ packages/apps/Settings|packages/apps/Settings/battery-monitor-settings-entry.pat
 packages/apps/LineageParts|packages/apps/LineageParts/disable-charging-control-catalog.patch
 packages/providers/MediaProvider|packages/providers/MediaProvider/0001-storage-Add-SD-card-folder-redirect-and-Xperia-Setti.patch
 
-# 5. system/core (Dolby 1VII device identity spoof)
+# 5. system/core (Dolby 1VII -> 1VIII device identity spoof)
 system/core|system/core/0001-dolby-spoof-device-identity-1vii.patch
+system/core|system/core/0002-dolby-spoof-device-identity-1viii.patch
 
 # 6. hardware/qcom-caf data-ipa-cfg-mgr (sm8550 AIDL tetheroffload)
 hardware/qcom-caf/sm8550/data-ipa-cfg-mgr|hardware/qcom-caf/sm8550/data-ipa-cfg-mgr/0001-hidl-move-tetheroffload-to-aidl.patch

@@ -1,0 +1,52 @@
+From 744378c67ff4a6ca11dba43f57732938f6d93f18 Mon Sep 17 00:00:00 2001
+From: danhancach <111163507+danhancach@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 03:34:19 +0900
+Subject: [PATCH] audio: Upgrade Sony 360RA, DSEE and Dolby effects to 1 VIII
+ AIDL v3 (4/5)
+
+Cap nhat gia tri spoof device identity trong libcutils/properties.cpp tu
+Pdx256/pdx256 (1 VII) sang Pdx267/pdx267 (1 VIII) khi env DOLBY_ID_SPOOF
+duoc dat, khac phuc loi DlbGenClass2::check() FAIL tren cac blob Dolby
+AIDL v3 (libswdapaidl, libswgamedapaidl, libswspatializeraidl) tu 1 VIII.
+
+Related:
+- device/sony/pdx237/patchs/system/media/0001-audio-fcc-limit-13-360ra.patch
+- device/sony/pdx237/patchs/system/media/0002-audio-raise-FCC-limit-to-24-for-Sony-360-spatializer.patch
+- device/sony/pdx237/patchs/system/core/0001-dolby-spoof-device-identity-1vii.patch
+- device/sony/pdx237/patchs/system/core/0002-dolby-spoof-device-identity-1viii.patch
+- hardware/qcom-caf/sm8550/audio/primary-hal: audio: Upgrade Sony 360RA, DSEE and Dolby effects to 1 VIII AIDL v3 (1/5)
+- device/sony/sm8550-common: audio: Upgrade Sony 360RA, DSEE and Dolby effects to 1 VIII AIDL v3 (2/5)
+- vendor/sony/extras: audio: Upgrade Sony 360RA, DSEE and Dolby effects to 1 VIII AIDL v3 (3/5)
+- device/sony/pdx237: audio: Upgrade Sony 360RA, DSEE and Dolby effects to 1 VIII AIDL v3 (5/5)
+---
+ libcutils/properties.cpp | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/libcutils/properties.cpp b/libcutils/properties.cpp
+index 9b715978b..2ffbbf3ca 100644
+--- a/libcutils/properties.cpp
++++ b/libcutils/properties.cpp
+@@ -83,15 +83,15 @@ int property_set(const char* key, const char* value) {
+ }
+ 
+ // Dolby identity spoof: chi co tac dung trong process duoc dat env DOLBY_ID_SPOOF
+-// (audiohalservice.qti). Blob Dolby 1VII tu kiem tra device identity va doi hoi
+-// Pdx256/pdx256; remap tai day de giu blob goc khong phai sua byte nao.
++// (audiohalservice.qti). Blob Dolby 1VIII tu kiem tra device identity va doi hoi
++// Pdx267/pdx267; remap tai day de giu blob goc khong phai sua byte nao.
+ static const bool gDolbyIdSpoof = getenv("DOLBY_ID_SPOOF") != nullptr;
+ 
+-// Tra ve gia tri thay the; key that cua blob Dolby 1VII da giai ma tu bang XOR
++// Tra ve gia tri thay the; key that cua blob Dolby 1VIII da giai ma tu bang XOR
+ static const char* dolbyIdSpoofValue(const char* key) {
+     if (!gDolbyIdSpoof || key == nullptr) return nullptr;
+-    if (strcmp(key, "ro.product.vendor_dlkm.model") == 0) return "Pdx256";
+-    if (strcmp(key, "ro.product.vendor_dlkm.name") == 0) return "pdx256";
++    if (strcmp(key, "ro.product.vendor_dlkm.model") == 0) return "Pdx267";
++    if (strcmp(key, "ro.product.vendor_dlkm.name") == 0) return "pdx267";
+     return nullptr;
+ }
+ 
+-- 
+2.53.0
+
