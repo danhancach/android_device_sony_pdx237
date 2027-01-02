@@ -11,6 +11,7 @@ TARGET_SUPPORTS_SOUND_ENHANCEMENT_DTS := false
 TARGET_SHIPS_SOUND_ENHANCEMENT := false
 TARGET_SUPPORTS_CAMERA_API_UNLOCK := true
 TARGET_SUPPORTS_SD_STORAGE_REDIRECT := true
+TARGET_SUPPORTS_USB_DAC_QUALITY := true
 
 # Evolution userdebug sets PRODUCT_NOT_DEBUGGABLE_IN_USERDEBUG → ro.debuggable=0,
 # adb root/remount không hoạt động. Bật để dev push system_ext (m XperiaDisplay).
